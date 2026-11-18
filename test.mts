@@ -5,6 +5,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import { mkdtemp, readFile, writeFile, stat, readdir, rm, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { portableSchemaProblems } from "./scripts/portable-schema.mjs";
 
 const originalEnv = { ...process.env }, originalFetch = globalThis.fetch;
 const home = await mkdtemp(join(tmpdir(), "fastcrw-test-"));
@@ -156,7 +157,7 @@ try {
     });
     for (const name of names) await t.test(`${name}: portable object schema`, () => {
       const schema = toolMap.get(name)!.parameters;
-      assert.equal(schema.type, "object"); assert.doesNotMatch(JSON.stringify(schema), /"(anyOf|oneOf|const)"\s*:/);
+      assert.equal(schema.type, "object"); assert.deepEqual(portableSchemaProblems(schema), []);
     });
     await t.test("config: env URL/key outrank file, primary env outranks aliases", async () => {
       await writeConfig({ apiUrl: "https://should-not-be-used.invalid", apiKey: "file-only" });
@@ -220,6 +221,7 @@ try {
       const r = await run("search", { query: "test", answer: true, sources: ["web", "news"], summarizeResults: true });
       assert.deepEqual(last().body.scrapeOptions, {}); assert.deepEqual(last().body.sources, ["web", "news"]); assert.equal(last().body.summarizeResults, true);
       assert.equal(r.details.count, 3); assert.equal(r.details.answer, true); assert.match(textOf(r), /Answer:/); assert.doesNotMatch(textOf(r), /HIDDEN_MARKDOWN/);
+      await run("search", { query: "dupes", sources: ["web", "web", "news"] }); assert.deepEqual(last().body.sources, ["web", "news"]);
     });
     await t.test("search: scrape explicitly includes markdown; advanced formats map", async () => {
       const r = await run("search", { query: "test", scrape: true, advanced: { scrapeFormats: ["markdown"], scrapeTimeout: 1000 } });
@@ -313,6 +315,12 @@ try {
       assert.equal((await run("changes", { mode: "forget", tag: "one" })).details.count, 1); assert.equal((await run("changes", { mode: "list" })).details.count, 1);
       await assert.rejects(run("changes", { mode: "forget" }), /url and\/or tag, or all:true/);
       assert.equal((await run("changes", { mode: "forget", all: true })).details.count, 1); assert.equal((await run("changes", { mode: "list" })).details.count, 0);
+    });
+    await t.test("changes: duplicate tracking modes are deduped in the request body", async () => {
+      await run("scrape", { url: example, advanced: { changeTracking: { modes: ["gitDiff", "gitDiff"] } } });
+      assert.deepEqual(last().body.changeTracking.modes, ["gitDiff"]);
+      const files = await readdir(join(process.env.FASTCRW_HOME!, "snapshots")); assert.equal(files.length, 1);
+      await run("changes", { mode: "forget", all: true });
     });
     await t.test("changes: deterministic diff maps supplied snapshots", async () => {
       const r = await run("changes", { mode: "diff", previous: { markdown: "old" }, current: { markdown: "new" } });
@@ -451,6 +459,7 @@ try {
     await t.test("monitor: registered and active with file config; portable schema; destructive annotation", () => {
       assert.deepEqual(hosted.extensionsResult.errors, []); assert.ok(monitorTool); assert.ok(hosted.session.getActiveToolNames().includes("fastcrw_monitor"));
       assert.doesNotMatch(JSON.stringify(monitorTool.parameters), /"(anyOf|oneOf|const)"\s*:/);
+      assert.deepEqual(portableSchemaProblems(monitorTool.parameters), []);
       assert.equal(hosted.session.getToolDefinition("fastcrw_monitor")!.annotations?.destructiveHint, true);
     });
     await t.test("monitor: create maps documented fields under /api and defaults timezone to UTC", async () => {
@@ -467,6 +476,8 @@ try {
         notification: { email: { enabled: true, recipients: ["a@example.com"], includeDiffs: true } } });
       assert.equal(r.details.id, "mon-1"); assert.equal(r.details.status, "active"); assert.equal(r.details.nextRunAt, "2026-05-30T16:00:00.000Z");
       assert.match(textOf(r), /double opt-in/); assert.match(textOf(r), /Estimated credits\/month: 2880/);
+      await mrun({ action: "update", id: "mon-1", advanced: { webhook: { url: "https://hooks.example/crw", events: ["monitor.page", "monitor.page"] } } });
+      assert.deepEqual(mlast().body.webhook.events, ["monitor.page"]);
     });
     await t.test("monitor: webhook secret shown once to the human via UI, never to the model", async () => {
       const uiNotes: string[] = [];

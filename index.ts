@@ -192,17 +192,21 @@ function documentText(document: Obj, fallbackUrl = "") {
 
 const S = (description: string) => Type.String({ description, minLength: 1 });
 const O = Type.Optional;
+// StringEnum from pi-ai is plain JSON Schema, not TypeBox: Type.Optional on it serializes an internal
+// `~optional` key. Type.Unsafe keeps the exact wire shape and gives TypeBox the optional marker.
+const E = <V extends string>(values: readonly V[], options?: { description?: string }) =>
+  O(Type.Unsafe<V>({ type: "string", enum: [...values], ...(options?.description ? { description: options.description } : {}) }));
 const B = (description: string) => O(Type.Boolean({ description }));
 const N = (description: string, minimum: number, maximum: number) => O(Type.Integer({ description, minimum, maximum }));
 const A = (description: string, maxItems?: number) => O(Type.Array(Type.String(), { description, ...(maxItems ? { maxItems } : {}) }));
 const closed = { additionalProperties: false };
 const schema = O(Type.Object({}, { additionalProperties: true, description: "JSON schema" }));
 const headersParam = O(Type.Record(Type.String(), Type.String(), { description: "Target headers; may reach browser subresources. Never supply engine credentials." }));
-const rendererParam = O(StringEnum(["auto", "lightpanda", "chrome", "chrome_proxy", "playwright", "camoufox", "impersonated-http"]));
+const rendererParam = E(["auto", "lightpanda", "chrome", "chrome_proxy", "playwright", "camoufox", "impersonated-http"]);
 const formats = ["markdown", "html", "rawHtml", "plainText", "links", "images", "screenshot", "json", "summary", "changeTracking"] as const;
 const formatParam = O(Type.Array(StringEnum(formats), { minItems: 1, description: "Output formats; default markdown" }));
 const parsersParam = O(Type.Array(Type.Object({
-  type: StringEnum(["pdf"]), mode: O(StringEnum(["auto", "fast", "ocr"])), maxPages: N("PDF page cap; OCR is not guaranteed", 1, 4_294_967_295),
+  type: StringEnum(["pdf"]), mode: E(["auto", "fast", "ocr"]), maxPages: N("PDF page cap; OCR is not guaranteed", 1, 4_294_967_295),
 }, closed), { description: "PDF parser objects; [] disables URL parsing" }));
 const chunkParam = O(Type.Object({
   type: StringEnum(["sentence", "regex", "topic"]), maxChars: N("Chunk size", 1, 4_294_967_295),
@@ -210,7 +214,7 @@ const chunkParam = O(Type.Object({
 }, closed));
 const snapshotParam = Type.Object({ markdown: O(Type.String()), json: O(Type.Unknown()), contentHash: O(Type.String()), capturedAt: O(Type.String()) }, closed);
 const currentParam = Type.Object({ markdown: O(Type.String()), json: O(Type.Unknown()) }, closed);
-const modesParam = O(Type.Array(StringEnum(["gitDiff", "json"]), { minItems: 1, maxItems: 2, uniqueItems: true }));
+const modesParam = O(Type.Array(StringEnum(["gitDiff", "json"]), { minItems: 1, maxItems: 2 }));
 const trackingFields = { modes: modesParam, schema, prompt: O(S("JSON tracking instruction")), previous: O(snapshotParam), tag: O(Type.String()), contentType: O(S("MIME hint")) };
 const trackingParam = O(Type.Object(trackingFields, closed));
 const scrapeFields = {
@@ -219,7 +223,7 @@ const scrapeFields = {
   includeTags: A("Selectors to keep"), excludeTags: A("Selectors to remove"), jsonSchema: schema,
   prompt: O(S("JSON instruction or summary style (summary ≤500 chars)")), headers: headersParam,
   query: O(S("Rank chunks by this query")), topK: N("Relevant chunk count; default 5", 1, 4_294_967_295),
-  chunkStrategy: chunkParam, filterMode: O(StringEnum(["bm25", "cosine"])),
+  chunkStrategy: chunkParam, filterMode: E(["bm25", "cosine"]),
   maxAge: N("Cache age in ms; 0 fresh", 0, 86_400_000), storeInCache: B("Allow cache writes; false still reads cache"),
 };
 const scrapeAdvanced = {
@@ -274,6 +278,7 @@ const advancedKeys = Object.keys(scrapeAdvanced);
 const trackingKeys = Object.keys(trackingFields);
 function cleanTracking(value: unknown): Obj {
   const t = pick(value, trackingKeys);
+  if (t.modes !== undefined) t.modes = [...new Set(list(t.modes))];
   if (t.previous !== undefined) t.previous = pick(t.previous, ["markdown", "json", "contentHash", "capturedAt"]);
   return t;
 }
@@ -391,7 +396,7 @@ const search = defineTool({
   parameters: Type.Object({
     query: Type.String({ minLength: 1, maxLength: 2000, description: "Search query" }), limit: N("Result count; default 5", 1, 20),
     lang: O(S("Search language")), tbs: O(S("Recency filter, e.g. qdr:w")), scrape: B("Fetch result content"), answer: B("Synthesize a cited answer"),
-    sources: O(Type.Array(StringEnum(["web", "news", "images"]), { minItems: 1, maxItems: 3, uniqueItems: true })), categories: A("Category hints", 5),
+    sources: O(Type.Array(StringEnum(["web", "news", "images"]), { minItems: 1, maxItems: 3 })), categories: A("Category hints", 5),
     summarizeResults: B("Summarize result pages"), advanced: O(Type.Object({ ...searchTuning,
       scrapeFormats: O(Type.Array(StringEnum(["markdown", "html", "rawHtml", "links", "summary"]), { minItems: 1 })),
       scrapeOnlyMainContent: B("Result-page main content"), scrapeCountry: O(S("Result-page egress country")), scrapeTimeout: N("Result-page timeout in ms", 1, 60_000),
@@ -404,6 +409,7 @@ const search = defineTool({
     if (p.limit !== undefined && p.limit > max) throw new Error(`Search limit exceeds capabilities searchMaxLimit=${max}; reduce limit to ${max} or less.`);
     const body = await configuredBody("search", { ...pick(p, ["query", "lang", "tbs", "sources", "categories", "summarizeResults"]),
       ...pick(p.advanced, Object.keys(searchTuning)), limit: bounded(p.limit, Math.min(5, max), 1, max), answer: p.answer ?? false });
+    if (body.sources !== undefined) body.sources = [...new Set(list(body.sources))];
     const a = obj(p.advanced);
     const scrapeOptions: Obj = {};
     for (const [k, wire] of [["scrapeFormats", "formats"], ["scrapeOnlyMainContent", "onlyMainContent"], ["scrapeCountry", "country"], ["scrapeTimeout", "timeout"]])
@@ -845,7 +851,7 @@ const research = defineTool({
   ...common, renderResult: renderResult("research"), name: "fastcrw_research", label: "fastCRW Research", description: "Retrieve papers, abstract passages, similar/citing/referenced papers, or GitHub README hits. Not full-paper reading; no LLM required.",
   promptSnippet: "Retrieve scholarly papers and research README hits",
   parameters: Type.Object({ action: StringEnum(["papers", "paper", "similar", "github"], { description: "papers: search; paper: one paper (+ abstract passages with query); similar: related papers, or references/citers via mode; github: README search" }), query: O(S("Search query; paper passage query optional")), id: O(S("Paper id, encoded as one path segment")),
-    intent: O(S("Required for similar; engine does not rerank by intent")), mode: O(StringEnum(["similar", "citers", "references"], { description: "With action similar: similar papers (default), papers citing it, or papers it references" })),
+    intent: O(S("Required for similar; engine does not rerank by intent")), mode: E(["similar", "citers", "references"], { description: "With action similar: similar papers (default), papers citing it, or papers it references" }),
     k: O(Type.Integer({ minimum: 1, description: "Clamped to 1..100; paper passages 1..20" })),
     authors: O(S("Author substring")), categories: O(S("Category filter")), from: O(S("Start date")), to: O(S("End date")),
   }, closed),
@@ -981,6 +987,7 @@ function monitorBody(p: Obj, create: boolean): Obj {
     try { url = new URL(str(w.url)); } catch { /* Rejected below. */ }
     if (url?.protocol !== "https:" || url.username || url.password) throw new Error("webhook.url must be an absolute HTTPS URL without embedded credentials.");
     validateHeaders(w.headers);
+    if (w.events !== undefined) w.events = [...new Set(list(w.events))];
     body.webhook = w;
   }
   if (a.notification !== undefined) {
@@ -1021,15 +1028,15 @@ const monitor = defineTool({
     targets: O(Type.Array(Type.Object({
       type: StringEnum(["scrape", "crawl"]), urls: O(Type.Array(S("URL"), { minItems: 1, maxItems: 50, description: "Scrape URLs; ≤50 distinct overall" })),
       url: O(S("Crawl root URL")), maxPages: N("Crawl page cap; server default 1000", 1, 4_294_967_295),
-      changeMode: O(StringEnum(["markdown", "json", "mixed"], { description: "Default markdown; json/mixed need jsonSchema" })), jsonSchema: schema,
+      changeMode: E(["markdown", "json", "mixed"], { description: "Default markdown; json/mixed need jsonSchema" }), jsonSchema: schema,
       scrapeOptions: O(Type.Object(monitorScrapeOptions, closed)), crawlOptions: O(Type.Object(monitorCrawlOptions, closed)),
     }, closed), { minItems: 1, maxItems: 50 })),
-    status: O(StringEnum(monitorStates, { description: "checks: check state filter; check: page state filter" })),
+    status: E(monitorStates, { description: "checks: check state filter; check: page state filter" }),
     next: O(S("Opaque next cursor from a previous checks/check result")),
     advanced: O(Type.Object({
       judgeEnabled: B("Force judging on/off; auto-on with goal"), retentionDays: N("Snapshot/check retention; server default 30", 1, 365),
       webhook: O(Type.Object({ url: S("HTTPS webhook URL"),
-        events: O(Type.Array(StringEnum(["monitor.page", "monitor.check.completed"]), { minItems: 1, uniqueItems: true })),
+        events: O(Type.Array(StringEnum(["monitor.page", "monitor.check.completed"]), { minItems: 1 })),
         headers: O(Type.Record(Type.String(), Type.String(), { description: "Custom delivery headers; never echoed back" })),
         metadata: O(Type.Record(Type.String(), Type.Unknown())) }, closed)),
       notification: O(Type.Object({ email: O(Type.Object({ enabled: Type.Boolean(), recipients: O(Type.Array(S("Email"), { maxItems: 25 })),

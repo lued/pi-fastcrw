@@ -4,7 +4,11 @@ Notable changes to `pi-fastcrw`. Versions are semver; the release sections added
 
 ## Unreleased
 
-Documentation only; no runtime change.
+Tool-schema fix and documentation.
+
+- Provider-facing tool schemas are now restricted to the portable JSON Schema subset. `uniqueItems` is gone from `fastcrw_search.sources`, the change-tracking `modes` used by `fastcrw_scrape`/`fastcrw_batch`/`fastcrw_changes`, and the monitor webhook `events`; duplicates in those arrays are deduped in the request body instead of being rejected by schema validation. This fixes HTTP 400 `invalid_json_schema` (`Unimplemented keys: ["uniqueItems"]`) from gpt-6.2 on the ChatGPT/Codex backend behind an OpenAI-compatible proxy; gpt-6.1 accepted the same keyword, so the endpoint tightened its schema compiler rather than fastcrw changing behavior.
+- Optional string-enum parameters (`filterMode`, `renderer`, parser `mode`, research `mode`, monitor `changeMode`/`status`) no longer leak TypeBox's internal `~optional` key. `StringEnum` from pi-ai is plain JSON Schema, so it is now wrapped in `Type.Unsafe` before `Type.Optional`.
+- New `scripts/portable-schema.mjs` audit runs over every registered tool in both `npm test` and `npm run smoke`, rejecting `uniqueItems`, other strict-compiler keywords, `anyOf`/`oneOf`/`const`, and TypeBox `~` internals. Offline tests also cover the new dedupe paths.
 
 - README is now a landing page: tagline, working install commands, a three-command quick start, the tool and command tables, a security summary and a documentation index. It is 125 lines instead of 337.
 - The reference material moved unchanged into `docs/`: `configuration.md`, `tools.md`, `commands.md`, `security.md`, `monitoring.md`, `coverage.md`, `testing.md`, `compatibility.md`. `package.json` publishes `docs/` so the links resolve in the tarball.

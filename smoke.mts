@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createAgentSession, DefaultResourceLoader, SessionManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { validateToolArguments } from "@earendil-works/pi-ai";
+import { portableSchemaProblems } from "./scripts/portable-schema.mjs";
 
 const rl = new DefaultResourceLoader({ cwd: process.cwd(), agentDir: getAgentDir(), noExtensions: true, additionalExtensionPaths: ["./index.ts"] });
 await rl.reload();
@@ -20,7 +21,10 @@ const check = (name: string, ok: boolean, note = "") => {
 };
 check("extension loads", extensionsResult.errors.length === 0, extensionsResult.errors.map(e => e.error).join("; "));
 check("all 9 tools registered", names.every(n => tools.some(t => t.name === n)));
-for (const name of names) check(`${name} schema no anyOf/oneOf/const`, !/"(anyOf|oneOf|const)"\s*:/.test(JSON.stringify(tools.find(t => t.name === name)?.parameters)));
+for (const name of names) {
+  const schema = tools.find(t => t.name === name)?.parameters, problems = portableSchemaProblems(schema);
+  check(`${name} portable schema`, problems.length === 0, problems.join("; "));
+}
 // The hosted monitor tool exists only when a control-plane key is configured (never printed).
 let fileMonitorKey = false;
 try { fileMonitorKey = Boolean(JSON.parse(await readFile(process.env.FASTCRW_CONFIG || join(getAgentDir(), "fastcrw.json"), "utf8"))?.monitor?.apiKey); } catch { /* No config file. */ }
